@@ -1,6 +1,7 @@
 name: Build .deb (reusable)
 
-# Reusable build of all six .deb variants (jammy/noble/resolute x amd64/arm64).
+# Reusable build of all eight .deb variants (Ubuntu jammy/noble/resolute and
+# Debian trixie, x amd64/arm64).
 # Called by nightly.yaml (nightly: true) and, later, a release workflow.
 # Each matrix leg uploads an artifact named `deb-<dist>-<arch>`.
 
@@ -109,21 +110,25 @@ jobs:
           path: ./packaging/*.deb
 
   # =====================================================================
-  # Container-based: Ubuntu 26.04 (until native runners are available)
-  # https://github.com/actions/runner-images/issues/13964
+  # Container-based: Ubuntu 26.04 (until native runners are available,
+  # https://github.com/actions/runner-images/issues/13964) and Debian 13
+  # (no hosted Debian runners exist). Built inside the target release so
+  # cargo-deb's `$auto` depends match that release's library versions.
   # =====================================================================
   build-container:
-    name: Build resolute-${{ matrix.arch }}
+    name: Build ${{ matrix.dist }}-${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, runner: ubuntu-24.04 }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { dist: resolute, image: "ubuntu:26.04", arch: amd64, runner: ubuntu-24.04 }
+          - { dist: resolute, image: "ubuntu:26.04", arch: arm64, runner: ubuntu-24.04-arm }
+          - { dist: trixie,   image: "debian:13",    arch: amd64, runner: ubuntu-24.04 }
+          - { dist: trixie,   image: "debian:13",    arch: arm64, runner: ubuntu-24.04-arm }
 
     runs-on: ${{ matrix.runner }}
     container:
-      image: ubuntu:26.04
+      image: ${{ matrix.image }}
 
     steps:
       - name: Install container base tools
@@ -136,21 +141,35 @@ jobs:
 
       - name: Setup Rust
         uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-key: ${{ matrix.dist }}
 
       # bpf-linker needs LLVM 18 (matching the validated bpf-linker 0.10.3).
-      # Root container, so no sudo. llvm.sh runs lsb_release/gpg/add-apt-repository
-      # and needs wget; the base tools install none of them. apt.llvm.org has a
+      # Root container, so no sudo. llvm.sh runs lsb_release/gpg and needs wget;
+      # the base tools install none of them.
+      #
+      # Debian 13: apt.llvm.org has LLVM 18 for trixie and llvm.sh detects it. It
+      # also writes the apt source itself there, without add-apt-repository, whose
+      # package (software-properties-common) Debian 13 does not have.
+      #
+      # Ubuntu 26.04: llvm.sh needs add-apt-repository. apt.llvm.org has a
       # resolute (26.04) repo dir but no llvm-toolchain-resolute-18 suite yet, so
       # auto-detection would 404. Pin the codename to noble (24.04) with `-n noble`;
       # its clang-18/lld-18 install and run fine on resolute. Revisit (drop
       # `-n noble`) once apt.llvm.org publishes LLVM 18 for resolute.
       - name: Install eBPF toolchain
+        shell: bash
         run: |
-          apt-get install -y wget lsb-release gnupg software-properties-common
+          apt-get install -y wget lsb-release gnupg
+          llvm_args=(18)
+          if [ "${{ matrix.dist }}" = resolute ]; then
+            apt-get install -y software-properties-common
+            llvm_args+=(-n noble)
+          fi
           install_llvm() {
             wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
             chmod +x /tmp/llvm.sh
-            /tmp/llvm.sh 18 -n noble
+            /tmp/llvm.sh "${llvm_args[@]}"
           }
           n=0
           until install_llvm; do
@@ -188,7 +207,7 @@ jobs:
         run: |
           cd packaging
           for f in *.deb; do
-            new=$(echo "$f" | sed -E "s/_([^_]+)_([^_]+)\.deb$/_\1-resolute_\2.deb/")
+            new=$(echo "$f" | sed -E "s/_([^_]+)_([^_]+)\.deb$/_\1-${{ matrix.dist }}_\2.deb/")
             mv "$f" "$new"
           done
           ls -la *.deb
@@ -196,5 +215,5 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: deb-resolute-${{ matrix.arch }}
+          name: deb-${{ matrix.dist }}-${{ matrix.arch }}
           path: ./packaging/*.deb
