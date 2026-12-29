@@ -11,6 +11,19 @@
 # Fields "distribution" and "urgency" are optional per-entry; if you omit them,
 # changelog-gen.sh defaults to distribution "unstable" and urgency "medium".
 
+- semver: 1.1.11
+  date: 2026-12-29T12:00:00+09:00
+  distribution: unstable
+  urgency: medium
+  packager: Kunihiro Ishiguro <kunihiro@zebra.rs>
+  changes:
+    - note: |
+        ### Packaging
+        * **Debian 13 (trixie) packages**, for amd64 and arm64, beside
+          the Ubuntu 22.04, 24.04 and 26.04 ones. They are built inside
+          Debian 13, so their library dependencies match that release
+        * The engine itself is unchanged since 1.1.10
+
 - semver: 1.1.10
   date: 2026-11-13T18:00:00+09:00
   distribution: unstable
